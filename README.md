@@ -139,7 +139,7 @@ At the top effort of its model the task never moves up by itself. Claude stops a
 
 ### Starting effort
 
-A new request waits for Haiku's reading, usually a few seconds and 15 at most, and the band says so meanwhile. Its first request then goes out at the right effort. If Haiku does not answer in time, the request goes at your session's effort.
+A new request waits for Haiku's reading, usually a few seconds and 15 at most, and the band says so meanwhile. A task another Claude session sends you with SendMessage is read the same way: Haiku reads only the message's own words, without the wrapper and notices around it. Its first request then goes out at the right effort. If Haiku does not answer in time, the request goes at your session's effort.
 
 | Haiku reads | Effort |
 |---|---|
@@ -284,7 +284,7 @@ Test, typecheck, build and lint runs (JavaScript/TypeScript, Python, Go, Rust, N
 - The history never keeps what you typed: only times, efforts, readings, counts and model names.
 - **The update check.** At most once a day per machine (a read that fails is tried again within 30 minutes), and when you press **Check now**, the mod reads the newest version number: one HTTPS request, through Claude Code, for this project's `.claude-plugin/plugin.json` on raw.githubusercontent.com. Nothing about you or your work is in it; GitHub sees the request as any web visit. Turn the daily check off in the pane's **Updates** section. **Update now** runs Claude Code's own plugin update (`claude plugin marketplace update open-effort`, then `claude plugin update open-effort@open-effort`), and **Reload now** runs `/reload-plugins`; both only when you press them.
 - **What it sends, and where.** Apart from the update check, the mod makes no network calls of its own. It sends text to one place: Claude's Haiku model, through Claude Code's own model call (`$.model.complete`), on your account, like any other Claude Code request. It sends:
-  - each new request you type, and the last 800 characters of Claude's last message when a task is under way, to read how hard the work is;
+  - each new request you type or another Claude session sends you, and the last 800 characters of Claude's last message when a task is under way, to read how hard the work is;
   - the text of a ticket file without `Model:` and `Effort:` lines, to read the same for the ticket.
 - **Notes to Claude.** It adds short notes for Claude as context on your prompt or on a tool's result, never as a message of their own, as those break the prompt cache: to ask you about a stronger model or the flow, how to name a ticket's model and effort, and when to stop and ask you. They go to Claude with the conversation, as your messages do. `/open-effort flow` sends Claude one prompt of its own (`$.prompt.submit`) asking it to help you write the flow file; it names your installed skills and commands.
 - It reads two kinds of file: the project's flow file, `.claude/open-effort.json`, when there is one, and ticket files in the stage that works them (`<feature>/issues/NN-*.md` in the Main Flow, or where your flow's file says). It writes no files: `/open-effort flow` has Claude write the flow file once you agree, as Claude writes any file.
@@ -296,7 +296,7 @@ Test, typecheck, build and lint runs (JavaScript/TypeScript, Python, Go, Rust, N
 |---|---|---|
 | `turn.step` | Sets each model request's effort, and its model when the task moved to another one; counts what the prompt cache served | The request's `effort` and `model` |
 | `tool.call` on `Agent` | Sets a sub-agent's model and effort by its type, or from a ticket handed to it | The call's `model` and `effort`, only when the call names neither |
-| `prompt.submit` | Reads the project's flow file for each new task; has Haiku read a new request, holding the prompt up to 15 seconds (5 after a reading that ran out of time, until Haiku answers again); reads nothing for a row you did not type or a short go-on; adds the notes above when there is a question for you or you type a stage's command | Adds context to the prompt; the prompt's text is never changed |
+| `prompt.submit` | Reads the project's flow file for each new task; has Haiku read a new request, holding the prompt up to 15 seconds (5 after a reading that ran out of time, until Haiku answers again); reads a task another Claude session sent like one you typed, even inside a flow stage; reads nothing for any other row you did not type (system reminders, tool results, notices, task notifications, a sub-agent's report or a teammate's message) or a short go-on; adds the notes above when there is a question for you or you type a stage's command | Adds context to the prompt; the prompt's text is never changed |
 | `tool.call` on `Bash` | Counts test, lint, build and typecheck runs as passing or failing checks; tells Claude when a stuck task should ask you | Adds context to a failing check's result; the result itself is never changed |
 | `tool.call` on `Read`, `Skill`, `Edit`, `Write` | Notices a stage's skill being used, a ticket being read, a test being written | Nothing |
 | `tool.call` on `mcp__open-effort__stage`, `__model`, `__report` | Answers the mod's own three tools | They are the mod's own tools |
@@ -316,6 +316,7 @@ Test, typecheck, build and lint runs (JavaScript/TypeScript, Python, Go, Rust, N
 - If a model the mod moves a task to does not answer its first request (your account or platform may not have it), that request fails once, the task goes back to the session's model, a toast says so, and the mod does not move anything to that model again this session.
 - Pressing Esc or Stop during that wait cancels the request and keeps the task under way, but the desktop app may show "Claude couldn't process that message". Nothing broke: send the message again when you want it.
 - A command typed with words after it (`/fix-typo the title`) counts as a new request; a command alone keeps the task.
+- A task another Claude session sends is a new request even inside a flow stage: new work ends the flow, and a reply keeps the stage. A sub-agent's report and a teammate's message are never read.
 - A resumed session starts with no task; the flow comes back when Claude names its stage.
 - `/open-effort flow` hands Claude its prompt a moment after the command, as a turn of its own.
 - If Haiku cannot read a message (it times out or fails), the message starts a new task at the session's own effort, even when it was a reply.
