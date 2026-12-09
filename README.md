@@ -139,7 +139,9 @@ At the top effort of its model the task never moves up by itself. Claude stops a
 
 ### Starting effort
 
-A new request waits for Haiku's reading, usually a few seconds and 15 at most, and the band says so meanwhile. A task another Claude session sends you with SendMessage is read the same way: Haiku reads only the message's own words, without the wrapper and notices around it. Its first request then goes out at the right effort. If Haiku does not answer in time, the request goes at your session's effort.
+A new request waits for Haiku's reading, usually a few seconds and 15 at most, and the band says so meanwhile. Its first request then goes out at the right effort. If Haiku does not answer in time, the request goes at your session's effort.
+
+A task another Claude session sends you with SendMessage is read the same way: Haiku reads only the message's own words, without the wrapper and notices around it. Other rows you did not type are never read: system reminders, tool results, notices, task notifications, a sub-agent's report and a teammate's message.
 
 | Haiku reads | Effort |
 |---|---|
@@ -316,7 +318,7 @@ Test, typecheck, build and lint runs (JavaScript/TypeScript, Python, Go, Rust, N
 - If a model the mod moves a task to does not answer its first request (your account or platform may not have it), that request fails once, the task goes back to the session's model, a toast says so, and the mod does not move anything to that model again this session.
 - Pressing Esc or Stop during that wait cancels the request and keeps the task under way, but the desktop app may show "Claude couldn't process that message". Nothing broke: send the message again when you want it.
 - A command typed with words after it (`/fix-typo the title`) counts as a new request; a command alone keeps the task.
-- A task another Claude session sends is a new request even inside a flow stage: new work ends the flow, and a reply keeps the stage. A sub-agent's report and a teammate's message are never read.
+- A task another Claude session sends is read even inside a flow stage. If Haiku reads it as new work, the flow ends and Claude is told to leave it; a reply, or a message Haiku could not read, keeps the stage. A sub-agent's report and a teammate's message are never read, even when they quote a sent message.
 - A resumed session starts with no task; the flow comes back when Claude names its stage.
 - `/open-effort flow` hands Claude its prompt a moment after the command, as a turn of its own.
 - If Haiku cannot read a message (it times out or fails), the message starts a new task at the session's own effort, even when it was a reply.

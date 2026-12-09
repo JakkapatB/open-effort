@@ -37,7 +37,7 @@ test('a sent task shows its reading in the band and runs at the score’s effort
   await request($, 'xhigh')
 
   expect(sent.map(e => e.effort)).toEqual(['low'])
-  expect(await bandText($)).not.toContain('no score')
+  expect(await bandText($)).toContain('clear plan')
 })
 
 test('two messages sent in one row are read together, once', async ($, on) => {
@@ -52,6 +52,8 @@ const SKIPPED = [
   ['a sub-agent’s hand-back', { kind: 'peer' }, '[Subagent hand-back] The text below is the final report of a subagent.\n  Found three call sites.'],
   ['a teammate’s message', { kind: 'peer' }, '<agent-message from="a1">\nI finished the search: three call sites.\n</agent-message>'],
   ['a task notification', { kind: 'task-notification' }, '<task-notification>\n<status>completed</status>\n</task-notification>'],
+  ['a sub-agent’s hand-back that quotes a sent message', { kind: 'peer' }, `[Subagent hand-back] I checked the parser against this row:\n${sentRow('add a coupon field')}\nIt reads it.`],
+  ['a teammate’s message that quotes a sent message', { kind: 'peer' }, `<agent-message from="a1">\nThe row looks like:\n${sentRow('add a coupon field')}\n</agent-message>`],
   ['a sent go-on', { kind: 'peer' }, sentRow('ok')],
   ['a sent message with nothing in it', { kind: 'peer' }, sentRow('')],
 ] as const
@@ -115,4 +117,31 @@ test('inside a Main Flow stage, what the person types is still part of the flow,
   await type($, 'write a README for the cart module')
 
   expect(asked.length).toBe(0)
+})
+
+test('inside a Main Flow stage, a sent message Haiku cannot read keeps the stage', async ($, on) => {
+  const { asked } = engine(on, { haiku: 'fail', matt: MATT_SKILLS })
+  await start($)
+  await implementStage($)
+  await send($, sentRow('put it in checkout.ts'))
+
+  expect(asked.length).toBe(1)
+  expect(await bandText($)).toContain('Main Flow: implement')
+})
+
+test('sent new work that ends a Main Flow stage tells Claude the flow ended', async ($, on) => {
+  const { submitted } = engine(on, { haiku: 'clarity=clear hard=no risky=no size=small sure=90', matt: MATT_SKILLS })
+  await start($)
+  await implementStage($)
+  await send($, sentRow('write a README for the cart module'))
+
+  expect(JSON.stringify(submitted.at(-1)?.context ?? [])).toContain('mcp__open-effort__stage with \\"done\\"')
+})
+
+test('sent new work outside a flow brings no note about a flow ending', async ($, on) => {
+  const { submitted } = engine(on, { haiku: 'clarity=clear hard=no risky=no size=small sure=90', matt: MATT_SKILLS })
+  await start($)
+  await send($, sentRow('write a README for the cart module'))
+
+  expect(JSON.stringify(submitted.at(-1)?.context ?? [])).not.toContain('done')
 })

@@ -70,20 +70,29 @@ const SAID_CHARS = 800
  * What Haiku is given to read: the request, after the end of what Claude said last when there is that. One another
  * Claude session sent says so.
  */
-export function scorePrompt(text: string, said?: string, isSent = false): string {
-  const request = isSent ? `Another Claude session sent:\n${text.trim()}` : text.trim()
-  if (!said) return request
-  return `Claude said last:\n${said.slice(-SAID_CHARS)}\n\n${isSent ? request : `The person now typed:\n${text.trim()}`}`
+export function scorePrompt(text: string, said: string | undefined, isSent: boolean): string {
+  const label = isSent ? 'Another Claude session sent:' : said ? 'The person now typed:' : null
+  const request = label ? `${label}\n${text.trim()}` : text.trim()
+  return said ? `Claude said last:\n${said.slice(-SAID_CHARS)}\n\n${request}` : request
 }
 
-const SENT_BLOCK = /<cross-session-message\b[^>]*>([\s\S]*?)<\/cross-session-message>/g
+// The line the app may put before a sent message ("Another Claude session sent a message:"): no tag, no bracket.
+const SENT_INTRO = /^\s*(?:[^\n<[]*:[ \t]*\n)?\s*/
+// One message another session sent, at the start of what is left of the row, and the space after it.
+const SENT_BLOCK = /^<cross-session-message\b[^>]*>([\s\S]*?)<\/cross-session-message>\s*/
 
 /**
- * The words of the messages another Claude session sent in a row, each without its wrapper and the notices around
- * it, several joined by a blank line; null when the row holds none (a sub-agent's hand-back, a teammate's message).
+ * The words of the messages another Claude session sent in a row, each without its wrapper, several joined by a blank
+ * line, and without the notices after them; null when the row does not open with one. A sub-agent's hand-back or a
+ * teammate's message opens otherwise, even when it quotes a sent message.
  */
 export function sentText(row: string): string | null {
-  const bodies = [...row.matchAll(SENT_BLOCK)].map(m => (m[1] ?? '').trim())
+  let rest = row.replace(SENT_INTRO, '')
+  const bodies: string[] = []
+  for (let m = SENT_BLOCK.exec(rest); m; m = SENT_BLOCK.exec(rest)) {
+    bodies.push((m[1] ?? '').trim())
+    rest = rest.slice(m[0].length)
+  }
   return bodies.length > 0 ? bodies.filter(Boolean).join('\n\n') : null
 }
 

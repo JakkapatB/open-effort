@@ -61,6 +61,17 @@ export function flowStartedNote(flow: Flow, stage: Stage): string {
   ].join('\n')
 }
 
+/**
+ * Sent when another Claude session sends new work in the middle of the flow: the flow has ended, and Claude leaves
+ * it rather than going on to its next stage.
+ */
+export function flowEndedNote(flow: Flow): string {
+  return [
+    `[open-effort] This message from another Claude session is new work, so ${titleOf(flow)} under way has ended: requests run at this task's effort.`,
+    `Call ${STAGE_TOOL} with "done" before you start it, and do not go on to the flow's next stage unless the person or that session asks for it.`,
+  ].join('\n')
+}
+
 /** Sent with large or borderline work: Claude asks the person once, then runs the flow if they choose it. */
 export function askNote(flow: Flow): string {
   const named = flow.source === 'matt' ? "Matt Pocock's Main Flow (grill, spec, tickets, implement, review, retro)" : `${titleOf(flow)} (${flow.stages.map(s => s.name).join(', ')})`
