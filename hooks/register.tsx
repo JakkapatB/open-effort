@@ -9,13 +9,13 @@ import { EMPTY_TURN, appended, entryOf, historyFrom, historyKey, projectKey, pro
 import {
   FLOW_FILE, INSTALL_COMMANDS, MATT_FLOW, flowFrom, lastStage, missingSkills, stageEffort, stageOfPath, stageOfSkill, startsFlow, ticketIn, ticketOf,
 } from './flow'
-import { IMPLEMENT_NOTE, MODEL_TOOL_SPEC, STAGE_TOOL, STAGE_TOOL_SPEC, askNote, climbOfferNote, flowStartedNote, flowWriteNote, modelNote, routeOf, ticketNote } from './main-flow'
+import { IMPLEMENT_NOTE, MODEL_TOOL_SPEC, STAGE_TOOL, STAGE_TOOL_SPEC, askNote, climbOfferNote, flowEndedNote, flowStartedNote, flowWriteNote, modelNote, routeOf, ticketNote } from './main-flow'
 import {
   EFFORTS, FABLE_MODEL, FAILS_TO_STALL, FLOW_MODELS, FRESH_TASK, TIER_MODEL, afterAgentCheck, afterCheck, afterTicketAgentCheck, climbedTo, enteredStage, enteredTicket,
   fitEffort, flowModelFor, isBuiltInAgent, isEffort, isFable, isFlowModel, modelUp, rungOf, startingEffort, subAgentStart, supportedEfforts, taskModel, usedStageSkill,
   isSizeAtMost, isTierAtMost, largerSize, ticketLinesOf, tierAbove, tierOf, keptEffort, cacheRuleOf, cacheSeenBy, cacheSeenFrom, isEffortBound, withCacheSeen } from './policy'
 import type { CacheRule, FlowModel } from './policy'
-import { SCORE_RETRY_TIMEOUT_MS, SCORE_SYSTEM, SCORE_TIMEOUT_MS, isGoOn, isUnsure, scorePrompt, scoredFrom } from './score'
+import { SCORE_RETRY_TIMEOUT_MS, SCORE_SYSTEM, SCORE_TIMEOUT_MS, isGoOn, isUnsure, scorePrompt, scoredFrom, sentText } from './score'
 import type { Scored } from './score'
 import { CHECK_EVERY_MS, CHECK_TIMEOUT_MS, LOOK_EVERY_MS, FIND_CLAUDE, MANUAL_COMMAND, RELEASES_URL, UPDATE_PROMPT, UPDATE_STEPS, UPDATE_TIMEOUT_MS, UPDATE_URL, isNewer, newerOf, reasonOf, updateCommand, versionOf } from './update'
 import { clockTime, languageOf, modelName, wordsFor } from './words'
@@ -115,10 +115,10 @@ async function testWritten($: EngineInterface, agentId: string | undefined, path
  * said last (`said`), Haiku also judges whether the message goes on with the work under way. No score when it times
  * out, fails or answers none.
  */
-async function scoreRequest($: EngineInterface, text: string, said?: string): Promise<Scored> {
+async function scoreRequest($: EngineInterface, text: string, said: string | undefined, isSent: boolean): Promise<Scored> {
   // After a score that ran out of time, the next ones wait less, until Haiku answers again: a slow Haiku holds one prompt long, not every one.
   const timeoutMs = isHaikuSlow ? SCORE_RETRY_TIMEOUT_MS : SCORE_TIMEOUT_MS
-  const res = await $.model.complete({ model: 'haiku', system: SCORE_SYSTEM, prompt: scorePrompt(text, said), maxTokens: 64, effort: 'low', timeoutMs })
+  const res = await $.model.complete({ model: 'haiku', system: SCORE_SYSTEM, prompt: scorePrompt(text, said, isSent), maxTokens: 64, effort: 'low', timeoutMs })
   isHaikuSlow = !res.isAnswered && res.reason === 'aborted'
   return scoredFrom(res)
 }
@@ -512,7 +512,7 @@ async function ticketSetting($: EngineInterface, path: string): Promise<TicketSe
   if (named.effort) return { ...(named.tier ? { tier: named.tier } : {}), effort: named.effort }
   const known = (await read($, ticketReads))[path]
   if (known && known.text === text) return known.setting
-  const { score } = await scoreRequest($, text)
+  const { score } = await scoreRequest($, text, undefined, false)
   if (!score) return null
   const tier = named.tier ?? (!isUnsure(score) ? score.model : undefined)
   const setting: TicketSetting = { ...(tier ? { tier } : {}), effort: startingEffort(score) }
@@ -588,19 +588,21 @@ async function loadProject($: EngineInterface): Promise<void> {
  * A new task's score, when it comes: its starting effort, and the notes for Claude — a more capable model to offer
  * the person, and the Main Flow to ask about. A score for a task already replaced by a newer prompt changes nothing.
  */
-async function applyScore($: EngineInterface, scored: Scored, generation: number): Promise<string[]> {
+async function applyScore($: EngineInterface, scored: Scored, generation: number, isMidFlow: boolean): Promise<string[]> {
   if (scoreGeneration !== generation) return []
   // Written first: a hook held on Haiku reads atoms as they stood at its last write, and the reads below must be current.
   await update($, isScoring, () => false)
   // Switched off while the score was on its way: nothing to apply, nothing to ask.
   if (!(await read($, isOn))) return []
   const { score, outcome } = scored
+  // No score in the middle of the flow: only a score says a message is new work, so the flow goes on.
+  const isKept = !score && isMidFlow
   // A new task may start at another effort; a reply that goes on with the task keeps it.
-  if (!score?.continues) await update($, heldEffort, () => null)
+  if (!score?.continues && !isKept) await update($, heldEffort, () => null)
   await update($, seenLast, last => ({ ...last, score: score?.continues ? 'continues' : outcome }))
   // No score: a new task at the session's own effort.
   if (!score) {
-    await setTask($, () => FRESH_TASK)
+    if (!isKept) await setTask($, () => FRESH_TASK)
     return []
   }
   // A reply that goes on with the task keeps it; one that answers Claude's stop at the ladder's end lets the next
@@ -623,7 +625,8 @@ async function applyScore($: EngineInterface, scored: Scored, generation: number
     : fresh
   await setTask($, () => next)
   if (next.stage !== null) return []
-  const notes: string[] = []
+  // New work in the middle of the flow ended it: Claude leaves it rather than going on to its next stage.
+  const notes: string[] = isMidFlow && was.stage !== null ? [flowEndedNote(await flowOf($))] : []
   const said = await read($, declined)
   // A more capable model than the session's, when Haiku is sure the work needs one, and the person did not turn it
   // down already this session: they are asked first.
@@ -879,32 +882,42 @@ export const register: Register = on => {
     return next(e)
   }).catch(($, e, next) => next(e))
 
-  // A new request the person typed ends the task under way and starts another: Haiku scores it, and the score gives
-  // its starting effort. Large or borderline work asks the person about the Main Flow first, when the flow is
-  // available. A go-on reply, a reply to what Claude said, a slash command or a row the person did not type keeps the
-  // task under way.
+  // A new request the person typed, or another Claude session sent, ends the task under way and starts another: Haiku
+  // scores it, and the score gives its starting effort. Large or borderline work asks the person about the Main Flow
+  // first, when the flow is available. A go-on reply, a reply to what Claude said, a slash command or any other row the
+  // person did not type keeps the task under way.
   on('prompt.submit', async ($, e, next) => {
-    // A row the person did not type, an empty one or a go-on asks for no new work and starts no stage: nothing is
-    // read for it.
-    if (!isPerson(e.origin) || (!e.command && (e.isMeta || !e.text.trim() || isGoOn(e.text)))) return next(e)
+    // A message another session sent is read by its own words, without its wrapper and notices; a sub-agent's
+    // hand-back or a teammate's message comes as a peer too, and does not open with one.
+    const sentWords = e.origin.kind === 'peer' ? sentText(e.text) : null
+    const isSent = sentWords !== null
+    const text = sentWords ?? e.text
+    // A sent row is never a slash command, and its words are a request whatever marks the app gives the row.
+    const command = isSent ? undefined : e.command
+    const isMeta = !isSent && e.isMeta
+    // A row neither the person typed nor another session sent, an empty one or a go-on asks for no new work and starts
+    // no stage: nothing is read for it.
+    if ((!isPerson(e.origin) && !isSent) || (!command && (isMeta || !text.trim() || isGoOn(text)))) return next(e)
     // The session moved to another project (a host's directory change): its switches and history come with it.
     if ((await read($, project))?.root !== (await $.session.root())) await loadProject($)
     // The project's flow file is read again for each new task; a flow under way keeps the one it started with. A
     // command needs it now, to know a stage's; a prompt has it read while Haiku reads the request.
     const isFlowFree = (await read($, task)).stage === null
-    if (e.command && isFlowFree) await loadFlow($)
+    if (command && isFlowFree) await loadFlow($)
     const flow = await flowOf($)
     // A stage command the person types starts its stage, and the flow with it (Matt's tdd only inside the flow).
-    const typed = e.command ? stageOfSkill(flow, e.command.name) : null
-    const stageNotes = typed && e.command && (startsFlow(flow, e.command.name) || (await read($, task)).stage !== null) ? (await moveToStage($, typed, 'person')).notes : []
+    const typed = command ? stageOfSkill(flow, command.name) : null
+    const stageNotes = typed && command && (startsFlow(flow, command.name) || (await read($, task)).stage !== null) ? (await moveToStage($, typed, 'person')).notes : []
     // A command typed with words after it (`/fix-bug the cart total`) asks for work like a prompt; one alone, or the
     // mod's own, or a stage's, keeps the task under way.
-    const isCommandWork = !!e.command && !typed && e.command.name !== 'open-effort' && e.command.args.trim() !== ''
-    if (e.isMeta || (e.command && !isCommandWork) || !e.text.trim() || isGoOn(e.text) || !(await read($, isOn))) return next(withContext(e, stageNotes))
+    const isCommandWork = !!command && !typed && command.name !== 'open-effort' && command.args.trim() !== ''
+    if (isMeta || (command && !isCommandWork) || !text.trim() || isGoOn(text) || !(await read($, isOn))) return next(withContext(e, stageNotes))
     // Inside the flow, what the person types is part of it: no new task, no score. In its last stage (Matt's retro), a
-    // reply to it keeps the flow and new work ends it, as the score says.
+    // reply to it keeps the flow and new work ends it, as the score says; so in any stage for what another session
+    // sends.
     const inStage = (await read($, task)).stage
-    if (inStage !== null && inStage !== lastStage(flow)) return next(e)
+    const isMidFlow = inStage !== null && inStage !== lastStage(flow)
+    if (!isSent && isMidFlow) return next(e)
     // Typed over a running turn: part of the task under way, not a new one.
     if (e.turnId !== undefined) return next(e)
     // The prompt waits for Haiku, so its first request goes out at the score's effort and its notes go with it. A row
@@ -924,9 +937,9 @@ export const register: Register = on => {
       // The report misses one call.
     }
     // The flow file and the session's skills are read while Haiku reads the request, not before it.
-    const flowRead = !e.command && isFlowFree ? loadFlow($).catch(() => undefined) : Promise.resolve()
+    const flowRead = !command && isFlowFree ? loadFlow($).catch(() => undefined) : Promise.resolve()
     // A call that fails is no score, never a rejection: the wait for the score always ends.
-    const scored = await scoreRequest($, e.text, said || undefined).catch((): Scored => ({ score: null, outcome: 'error' }))
+    const scored = await scoreRequest($, text, said || undefined, isSent).catch((): Scored => ({ score: null, outcome: 'error' }))
     await flowRead
     try {
       const scoreMs = (await $.clock.now()) - askedAt
@@ -939,7 +952,7 @@ export const register: Register = on => {
       if (scoreGeneration === generation) await update($, isScoring, () => false)
       return next(e)
     }
-    return next(withContext(e, await applyScore($, scored, generation)))
+    return next(withContext(e, await applyScore($, scored, generation, isMidFlow)))
   }).catch(($, e, next) => next(e))
 
   // The session ends: so does its task.

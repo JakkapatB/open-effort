@@ -10,7 +10,7 @@ export const SCORE_RETRY_TIMEOUT_MS = 5000
 
 /** Haiku's instructions: one line of readings, in the words parseScore reads. */
 export const SCORE_SYSTEM = [
-  'You score one request a person typed to a coding agent. Reply with exactly one line and nothing else:',
+  'You score one request sent to a coding agent, typed by a person or passed on by another Claude session. Reply with exactly one line and nothing else:',
   'clarity=<clear|goal|unclear> hard=<yes|no> risky=<yes|no> size=<none|small|borderline|large> model=<haiku|sonnet|opus|fable> sure=<0-100>',
   'clarity: clear = the work could be described in one sentence and the way to do it is known (a rename, a known pattern applied across files, a one-line fix, a direct question); goal = the goal is clear but the way needs some thought (well-scoped daily work); unclear = the plan is not known yet and needs exploring, investigating or deciding first.',
   'hard: yes only for unusually hard work: concurrency, data migrations, security-sensitive logic, elusive bugs, deep multi-step reasoning.',
@@ -66,9 +66,34 @@ export type Scored = { score: Score | null; outcome: string }
 /** How much of what Claude said last goes with a message to Haiku, from its end. */
 const SAID_CHARS = 800
 
-/** What Haiku is given to read: the request, after the end of what Claude said last when there is that. */
-export function scorePrompt(text: string, said?: string): string {
-  return said ? `Claude said last:\n${said.slice(-SAID_CHARS)}\n\nThe person now typed:\n${text.trim()}` : text.trim()
+/**
+ * What Haiku is given to read: the request, after the end of what Claude said last when there is that. One another
+ * Claude session sent says so.
+ */
+export function scorePrompt(text: string, said: string | undefined, isSent: boolean): string {
+  const label = isSent ? 'Another Claude session sent:' : said ? 'The person now typed:' : null
+  const request = label ? `${label}\n${text.trim()}` : text.trim()
+  return said ? `Claude said last:\n${said.slice(-SAID_CHARS)}\n\n${request}` : request
+}
+
+// The line the app may put before a sent message ("Another Claude session sent a message:"): no tag, no bracket.
+const SENT_INTRO = /^\s*(?:[^\n<[]*:[ \t]*\n)?\s*/
+// One message another session sent, at the start of what is left of the row, and the space after it.
+const SENT_BLOCK = /^<cross-session-message\b[^>]*>([\s\S]*?)<\/cross-session-message>\s*/
+
+/**
+ * The words of the messages another Claude session sent in a row, each without its wrapper, several joined by a blank
+ * line, and without the notices after them; null when the row does not open with one. A sub-agent's hand-back or a
+ * teammate's message opens otherwise, even when it quotes a sent message.
+ */
+export function sentText(row: string): string | null {
+  let rest = row.replace(SENT_INTRO, '')
+  const bodies: string[] = []
+  for (let m = SENT_BLOCK.exec(rest); m; m = SENT_BLOCK.exec(rest)) {
+    bodies.push((m[1] ?? '').trim())
+    rest = rest.slice(m[0].length)
+  }
+  return bodies.length > 0 ? bodies.filter(Boolean).join('\n\n') : null
 }
 
 /** A score from Haiku's answer, or why there is none: the call's reason, or its reply when it named no clarity. */
